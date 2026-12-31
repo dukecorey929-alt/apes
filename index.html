@@ -201,7 +201,7 @@ function move(dt){
     t.sub(headPos).multiplyScalar(1.2).add(headPos); // slightly long ape arms
     if(h.anchor){
       const d=t.clone().sub(h.anchor);
-      if(d.dot(h.n)>.03||d.length()>.8) h.anchor=null;
+      if(d.dot(h.n)>.004||d.length()>.8) h.anchor=null;
     }
     if(!h.anchor){
       const p=t.clone(), n=collide(p,.08);
@@ -215,13 +215,13 @@ function move(dt){
   else{vel.y-=9.8*dt;rig.position.addScaledVector(vel,dt);}
   const step=rig.position.clone().sub(before);
   headPos.add(step);
-  const body=headPos.clone(); body.y-=.35;
+  const body=headPos.clone(); body.y-=.48;
   for(const [p,r] of [[body,.2],[headPos,.17]]){
     const old=p.clone(), n=collide(p,r);
     if(n){const fix=p.clone().sub(old);rig.position.add(fix);headPos.add(fix);
-      if(!count){const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);vel.multiplyScalar(.92);}}
+      if(!count){const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);vel.multiplyScalar(.99);}}
   }
-  if(count) vel.lerp(rig.position.clone().sub(before).divideScalar(dt),.5).clampLength(0,7);
+  if(count) vel.lerp(rig.position.clone().sub(before).divideScalar(dt).multiplyScalar(1.15),.7).clampLength(0,8);
   if(headPos.y<-5||headPos.y>30){rig.position.set(0,0,0);vel.set(0,0,0);}
   // snap turn with right stick
   const stick=hands.find(h=>h.side===1)?.pad?.axes[2]||0;
