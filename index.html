@@ -172,12 +172,19 @@ function receive(d){
 const s0=d=>!d||!d.id||!d.h||!d.l||!d.r;
 
 // ---------- gorilla movement ----------
+/* Adapted to JavaScript from Another-Axiom/GorillaLocomotion (Player.cs)
+   https://github.com/Another-Axiom/GorillaLocomotion
+   MIT License. Copyright (c) Another Axiom
+   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+const HAND=.05, HEAD=.15, PREC=.995, SLIDE=.03, ARM=1.5, UNSTICK=1, VLIMIT=.4, JUMP=1.1, MAXJUMP=6.5, HISTORY=8;
 const hands=[0,1].map(i=>{
-  const c=renderer.xr.getController(i), h={c,pos:new V(),anchor:null,n:new V(),pad:null,side:i};
-  c.addEventListener('connected',e=>{h.pad=e.data.gamepad;h.side=e.data.handedness==='right'?1:0;});
+  const c=renderer.xr.getController(i), h={c,pos:new V(),last:new V(),was:false,pad:null,side:i};
+  c.addEventListener('connected',e=>{h.pad=e.data.gamepad;h.side=e.data.handedness==='right'?1:0;h.fresh=true;});
+  c.addEventListener('disconnected',()=>h.pad=null);
   rig.add(c); return h;
 });
-// push a sphere out of every solid; returns surface normal or null
+// push a sphere out of every solid (body collider)
 function collide(p,r){
   let hit=null;
   for(const b of solids){
@@ -185,8 +192,7 @@ function collide(p,r){
     if(l>=r)continue;
     let n,depth;
     if(l>1e-5){n=d.divideScalar(l);depth=r-l;}
-    else{ // centre inside the box: leave by the nearest face
-      depth=1e9;
+    else{depth=1e9;
       for(const a of ['x','y','z']) for(const [f,sign] of [[b.min[a],-1],[b.max[a],1]]){
         const k=Math.abs(p[a]-f); if(k+r<depth){depth=k+r;n=new V();n[a]=sign;}
       }
@@ -195,47 +201,115 @@ function collide(p,r){
   }
   return hit;
 }
-const vel=new V(), headPos=new V();
-let turned=false, last=0, sent=0;
-rig.position.set(0,0,0);
+// sphere cast against the boxes; like Unity, ignores anything already overlapping at the start
+function cast(start,r,move,max){
+  const len=move.length(); if(len<1e-7)return null;
+  const dir=move.clone().divideScalar(len); let best=null;
+  for(const b of solids){
+    let near=-1e9, far=1e9, axis='y';
+    for(const a of ['x','y','z']){
+      const lo=b.min[a]-r, hi=b.max[a]+r;
+      if(Math.abs(dir[a])<1e-9){if(start[a]<lo||start[a]>hi){far=-1e9;break;}continue;}
+      let t1=(lo-start[a])/dir[a], t2=(hi-start[a])/dir[a];
+      if(t1>t2)[t1,t2]=[t2,t1];
+      if(t1>near){near=t1;axis=a;} far=Math.min(far,t2);
+    }
+    if(near>far||near<0||near>max||(best&&near>=best.distance))continue;
+    const normal=new V(); normal[axis]=-Math.sign(dir[axis]);
+    best={distance:near,normal,point:start.clone().addScaledVector(dir,near).addScaledVector(normal,-r)};
+  }
+  return best;
+}
+function sweep(start,r,move,p){
+  let hit=cast(start,r*p,move,move.length()+r*(1-p));
+  if(hit){
+    let end=hit.point.clone().addScaledVector(hit.normal,r);
+    const to=end.clone().sub(start), inner=cast(start,r*p*p,to,to.length()+r*(1-p*p));
+    if(inner){end=start.clone().addScaledVector(to.normalize(),Math.max(0,hit.distance-r*(1-p*p)));hit=inner;}
+    else{const ray=cast(start,0,to,to.length()+r*p*p*.999);if(ray)return{end:start.clone(),hit:ray};}
+    return{end,hit};
+  }
+  const ray=cast(start,0,move,move.length()+r*p*.999);
+  return ray?{end:start.clone(),hit:ray}:null;
+}
+function iterate(start,r,move,single){
+  const first=sweep(start,r*PREC,move,PREC);
+  if(first){
+    const n=first.hit.normal, goal=start.clone().add(move);
+    const slide=goal.clone().sub(first.end).projectOnPlane(n).multiplyScalar(single?.001:SLIDE);
+    const s=sweep(first.end,r,slide,PREC*PREC); if(s)return s.end;
+    const slid=first.end.clone().add(slide);
+    const back=sweep(slid,r,goal.sub(slid),PREC**3); return back?back.end:first.end;
+  }
+  const extra=move.clone().setLength(move.length()+r*PREC*.34);
+  return sweep(start,r*PREC*.66,extra,PREC*.66)?start.clone():null;
+}
+const vel=new V(), headPos=new V(), lastHead=new V(), lastPos=new V(), avg=new V();
+const history=Array.from({length:HISTORY},()=>new V());
+let turned=false, last=0, sent=0, fresh=true, slot=0;
+function current(h){
+  const d=h.c.getWorldPosition(new V()).sub(headPos);
+  return d.clampLength(0,ARM).add(headPos);
+}
 function move(dt){
   const cam=camera;
-  rig.updateMatrixWorld(true); cam.getWorldPosition(headPos);
-  const total=new V(); let count=0;
-  for(const h of hands){
-    if(!h.pad){h.anchor=null;h.pos.copy(headPos);continue;}
-    const t=h.c.getWorldPosition(new V());
-    t.sub(headPos).multiplyScalar(1.2).add(headPos); // slightly long ape arms
-    if(h.anchor){
-      const d=t.clone().sub(h.anchor);
-      if(d.dot(h.n)>.004||d.length()>.8) h.anchor=null;
-    }
-    if(!h.anchor){
-      const p=t.clone(), n=collide(p,.08);
-      if(n){h.anchor=p;h.n.copy(n);h.pad?.hapticActuators?.[0]?.pulse(.4,30);}
-    }
-    if(h.anchor){total.add(h.anchor.clone().sub(t));count++;h.pos.copy(h.anchor);}
-    else h.pos.copy(t);
-  }
-  const before=rig.position.clone();
-  if(count){rig.position.addScaledVector(total,1/count);}
-  else{vel.y-=9.8*dt;rig.position.addScaledVector(vel,dt);}
-  const step=rig.position.clone().sub(before);
-  headPos.add(step);
+  const locate=()=>{rig.updateMatrixWorld(true);cam.getWorldPosition(headPos);};
+  locate();
+  if(fresh){fresh=false;lastHead.copy(headPos);lastPos.copy(rig.position);avg.set(0,0,0);history.forEach(v=>v.set(0,0,0));hands.forEach(h=>h.fresh=true);}
+  // physics body: gravity, momentum and collisions
+  vel.y-=9.8*dt; rig.position.addScaledVector(vel,dt); locate();
   const body=headPos.clone(); body.y-=.48;
-  for(const [p,r] of [[body,.2],[headPos,.17]]){
+  for(const [p,r] of [[body,.2],[headPos,HEAD]]){
     const old=p.clone(), n=collide(p,r);
-    if(n){const fix=p.clone().sub(old);rig.position.add(fix);headPos.add(fix);
-      if(!count){const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);vel.multiplyScalar(.99);}}
+    if(n){const fix=p.clone().sub(old);rig.position.add(fix);locate();const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);}
   }
-  if(count) vel.lerp(rig.position.clone().sub(before).divideScalar(dt).multiplyScalar(1.15),.7).clampLength(0,8);
-  if(headPos.y<-5||headPos.y>30){rig.position.set(0,0,0);vel.set(0,0,0);}
-  // snap turn with right stick
+  const active=hands.filter(h=>h.pad);
+  for(const h of hands){
+    if(!h.pad){h.was=false;h.pos.copy(headPos);continue;}
+    if(h.fresh){h.fresh=false;h.was=false;h.last.copy(current(h));}
+  }
+  // hands: stick to what they touch and push the body the opposite way
+  const push=new V(); let n=0;
+  for(const h of active){
+    const travel=current(h).sub(h.last); travel.y-=2*9.8*dt*dt;
+    const end=iterate(h.last,HAND,travel,true);
+    h.hit=!!end;
+    if(end){push.add((h.was?h.last:end).clone().sub(current(h)));vel.set(0,0,0);}
+    if(h.hit||h.was)n++;
+  }
+  if(n>1)push.divideScalar(2);
+  const headMove=headPos.clone().add(push).sub(lastHead), headEnd=iterate(lastHead,HEAD,headMove,false);
+  if(headEnd){
+    push.copy(headEnd).sub(lastHead);
+    const ray=headPos.clone().sub(lastHead).add(push);
+    if(cast(lastHead,0,ray,ray.length()+HEAD*PREC*.999))push.copy(lastHead).sub(headPos);
+  }
+  rig.position.add(push); locate(); lastHead.copy(headPos);
+  for(const h of active){
+    const now=current(h), end=iterate(h.last,HAND,now.clone().sub(h.last),!(n>1));
+    h.last.copy(end||now); if(end)h.hit=true;
+  }
+  // momentum from the last few frames becomes your jump
+  slot=(slot+1)%HISTORY;
+  const speed=rig.position.clone().sub(lastPos).divideScalar(dt);
+  avg.addScaledVector(speed.clone().sub(history[slot]),1/HISTORY); history[slot].copy(speed); lastPos.copy(rig.position);
+  if(active.some(h=>h.hit)&&avg.length()>VLIMIT)vel.copy(avg).multiplyScalar(JUMP).clampLength(0,MAXJUMP);
+  for(const h of active){
+    const now=current(h);
+    if(h.hit&&now.distanceTo(h.last)>UNSTICK){
+      const d=now.clone().sub(headPos);
+      if(!cast(headPos,HAND*PREC,d,d.length()-HAND)){h.last.copy(now);h.hit=false;}
+    }
+    if(h.hit&&!h.was)h.pad.hapticActuators?.[0]?.pulse(.4,30);
+    h.was=h.hit; h.pos.copy(h.last);
+  }
+  if(headPos.y<-5||headPos.y>30){rig.position.set(0,0,0);vel.set(0,0,0);fresh=true;}
+  // snap turn: turns your view only, momentum keeps its direction
   const stick=hands.find(h=>h.side===1)?.pad?.axes[2]||0;
   if(Math.abs(stick)>.7&&!turned){
     const a=-Math.sign(stick)*Math.PI/6;
     rig.position.sub(headPos).applyAxisAngle(new V(0,1,0),a).add(headPos);
-    rig.rotation.y+=a; vel.applyAxisAngle(new V(0,1,0),a); hands.forEach(h=>h.anchor=null); turned=true;
+    rig.rotation.y+=a; locate(); lastPos.copy(rig.position); hands.forEach(h=>h.fresh=true); turned=true;
   } else if(Math.abs(stick)<.3) turned=false;
   return cam;
 }
@@ -310,7 +384,7 @@ function updateGame(t){
   const out=g.p==='play'&&g.mode==='h'&&!!id&&!g.in.includes(id);
   if(out!==boxed){
     boxed=out; const to=out?new V(0,BY+.8,0):new V(0,1,0);
-    rig.position.add(to.clone().sub(headPos)); headPos.copy(to); vel.set(0,0,0); hands.forEach(h=>h.anchor=null);
+    rig.position.add(to.clone().sub(headPos)); headPos.copy(to); vel.set(0,0,0); fresh=true;
   }
 }
 let S={r:0,day:'',tags:0,wins:0,own:[],hat:'',face:''};
@@ -329,7 +403,7 @@ box(0,.2,-7.4,3.6,.4,.5,0x8a5a2b);
 for(const x of [-1.9,1.9]) box(x,1.5,-7.6,.15,3,.15,0xd99a3d);
 sign(0,2.8,-7.6,4,.9,'#ffcc22','#3a2200').set('ROCK SHOP\nSpend your rocks!');
 const bank2=sign(0,1.3,-7.55,1.6,.3,'#3b2f22','#ffd84a');
-const ITEMS=[['cap','Cap',50,'hat',null,-.7,.85],['top','Top hat',150,'hat','cap',0,.85],['crown','Crown',400,'hat','top',.7,.85],
+const ITEMS=[['cap','Blue hat',50,'hat',null,-.7,.95],['top','Top hat',150,'hat','cap',0,.95],['crown','Crown',400,'hat','top',.7,.95],
   ['shades','Shades',75,'face',null,-.35,.55],['halo','Halo',250,'face','shades',.35,.55]];
 const stock=ITEMS.map(([id,name,cost,slot,need,x,y])=>({id,name,cost,slot,need,k:button(x,y,-7,.62,()=>{
   if(!S.own.includes(id)){if((need&&!S.own.includes(need))||S.r<cost)return beep(120,0,.2);S.r-=cost;S.own.push(id);beep(880,0,.15);}
@@ -338,6 +412,8 @@ const stock=ITEMS.map(([id,name,cost,slot,need,x,y])=>({id,name,cost,slot,need,k
 box(2.5,.15,-7,.8,.3,.8,0x77777f);
 sign(2.5,1.75,-7,.9,.2,'#1d2420','#ffffff').set('YOUR LOOK');
 const doll=avatar();
+// floating preview of each cosmetic above its button
+ITEMS.forEach(([id,,,,,x,y])=>{const m=doll.items[id].clone();m.visible=true;m.scale.setScalar(.65);m.position.set(x,y+.15,-7);scene.add(m);});
 pose(doll,new V(2.5,1.2,-7),Math.PI,[new V(2.82,.65,-6.95),new V(2.18,.65,-6.95)]);
 let seenTag=0, seenWin=0, shopText='';
 function updateShop(){
