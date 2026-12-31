@@ -71,6 +71,13 @@ function avatar(){
   a.arms=[0,1].map(()=>{const o=new THREE.Mesh(new THREE.CylinderGeometry(.045,.06,1,8),a.m);a.g.add(o);return o;});
   a.tag=label('',.3,.09,'#ffffff','#111111');a.g.add(a.tag);
   a.dot=new THREE.Mesh(new THREE.SphereGeometry(.09,12,8),new THREE.MeshBasicMaterial({color:0xff1111,fog:false}));a.dot.visible=false;a.g.add(a.dot);
+  const add=(geo,c,y,z=0,rx=0)=>{const m=new THREE.Mesh(geo,mat(c));m.position.set(0,y,z);m.rotation.x=rx;m.visible=false;a.head.add(m);return m;};
+  a.items={cap:add(new THREE.CylinderGeometry(.11,.15,.09,16),0x2255cc,.17),
+    top:add(new THREE.CylinderGeometry(.1,.1,.25,16),0x111111,.26),
+    crown:add(new THREE.CylinderGeometry(.14,.11,.11,6,1,true),0xffcc22,.2),
+    shades:add(new THREE.BoxGeometry(.22,.05,.02),0x050505,.03,-.2),
+    halo:add(new THREE.TorusGeometry(.13,.018,8,24),0xfff07a,.33,0,Math.PI/2)};
+  a.items.crown.material.side=THREE.DoubleSide;
   a.g.add(a.head); scene.add(a.g); return a;
 }
 function pose(a,head,yaw,hands){
@@ -251,8 +258,8 @@ function host(mine){
   for(const id in P)names[id]=P[id].n;
   const ids=Object.keys(P), need=Math.floor(ids.length/2)+1, now=Date.now(), g=game;
   const count=f=>ids.filter(i=>P[i].ve===g.e&&f(P[i])).length;
-  const next=p=>{game={e:g.e+1,p,msg:g.msg,mid:g.mid};};
-  const end=msg=>{game={e:g.e+1,p:'lobby',msg,mid:now};};
+  const next=p=>{game={e:g.e+1,p,msg:g.msg,mid:g.mid,tag:g.tag,win:g.win};};
+  const end=(msg,w)=>{game={e:g.e+1,p:'lobby',msg,mid:now,tag:g.tag,win:w?{by:w,id:now}:g.win};};
   g.n=ids.length; g.need=need; g.v=count(p=>p.v); g.r=count(p=>p.m==='r'); g.h=count(p=>p.m==='h');
   if(g.p==='lobby'){if(ids.length>1&&g.v>=need)next('pick');return;}
   if(g.p==='pick'){
@@ -262,7 +269,7 @@ function host(mine){
     return;
   }
   g.in=g.in.filter(i=>P[i]); g.it=g.it.filter(i=>g.in.includes(i));
-  if(g.in.length<2)return end(g.mode==='h'&&g.in.length?names[g.in[0]]+' wins!':'Round over');
+  if(g.in.length<2)return end(g.mode==='h'&&g.in.length?names[g.in[0]]+' wins!':'Round over',g.mode==='h'?g.in[0]:null);
   if(!g.it.length)g.it=[rand(g.in)];
   if(now>g.safe){
     for(const a of g.it){
@@ -270,6 +277,7 @@ function host(mine){
       const b=g.in.find(i=>{if(g.it.includes(i))return false;const B=P[i],chest=[B.h[0],B.h[1]-.35,B.h[2]];
         return [A.l,A.r].some(h=>dist(h,B.h)<.3||dist(h,chest)<.35);});
       if(!b)continue;
+      g.tag={by:a,id:now};
       if(g.mode==='r'){g.it.push(b);g.last=b;}else{g.it=[b];g.safe=now+1000;}
       break;
     }
@@ -278,7 +286,7 @@ function host(mine){
   g.left=Math.ceil((g.boom-now)/1000);
   if(now>=g.boom){
     g.in=g.in.filter(i=>i!==g.it[0]); g.booms=(g.booms||0)+1;
-    if(g.in.length<2)return end(names[g.in[0]]+' wins!');
+    if(g.in.length<2)return end(names[g.in[0]]+' wins!',g.in[0]);
     g.it=[rand(g.in)]; g.boom=now+20000; g.safe=now+2000;
   }
 }
@@ -289,7 +297,8 @@ let booms=0;
 function updateGame(t){
   const id=peer?.id, g=game, it=g.p==='play'?g.it:[];
   paint(me,color,it.includes(id));
-  others.forEach((o,i)=>o.d&&paint(o.a,o.d.c,it.includes(i)));
+  others.forEach((o,i)=>{if(o.d){paint(o.a,o.d.c,it.includes(i));dress(o.a,o.d.k);}});
+  updateShop();
   if((g.booms||0)>booms)beep(70,0,.7); booms=g.booms||0;
   if(g.mid&&g.mid!==seenMsg){seenMsg=g.mid;msgUntil=t+7000;[523,659,784].forEach((f,i)=>beep(f,i*.2,.25));}
   const text=t<msgUntil?g.msg:g.p==='play'&&g.mode==='h'?`BOMB: ${g.left}s`:'';
@@ -304,6 +313,51 @@ function updateGame(t){
     rig.position.add(to.clone().sub(headPos)); headPos.copy(to); vel.set(0,0,0); hands.forEach(h=>h.anchor=null);
   }
 }
+let S={r:0,day:'',tags:0,wins:0,own:[],hat:'',face:''};
+try{Object.assign(S,JSON.parse(localStorage.rocks||'{}'));}catch(e){}
+const keep=()=>{try{localStorage.rocks=JSON.stringify(S);}catch(e){}};
+function dress(a,k){for(const n in a.items)a.items[n].visible=!!k&&k.includes(n);}
+const sign=(x,y,z,w,h,bg,fg)=>{const l=label('',w,h,bg,fg);l.position.set(x,y,z);scene.add(l);return l;};
+const button=(x,y,z,w,fn)=>{key('',x,y,z,w,fn);return keys[keys.length-1].k;};
+// quest board, right of the computer
+box(1.95,.75,-1.93,.9,1.4,.06,0x5a4632,false);
+const bank=sign(1.95,1.3,-1.88,.8,.2,'#3b2f22','#ffd84a');
+const daily=button(1.95,1.02,-1.8,.75,()=>{const d=new Date().toDateString();if(S.day!==d){S.day=d;S.r+=100;keep();beep(880,0,.15);}});
+const q1=sign(1.95,.72,-1.86,.8,.25), q2=sign(1.95,.43,-1.86,.8,.25);
+// shop behind the computer: each item unlocks the next one in its row
+box(0,.2,-7.4,3.6,.4,.5,0x8a5a2b);
+for(const x of [-1.9,1.9]) box(x,1.5,-7.6,.15,3,.15,0xd99a3d);
+sign(0,2.8,-7.6,4,.9,'#ffcc22','#3a2200').set('ROCK SHOP\nSpend your rocks!');
+const bank2=sign(0,1.3,-7.55,1.6,.3,'#3b2f22','#ffd84a');
+const ITEMS=[['cap','Cap',50,'hat',null,-.7,.85],['top','Top hat',150,'hat','cap',0,.85],['crown','Crown',400,'hat','top',.7,.85],
+  ['shades','Shades',75,'face',null,-.35,.55],['halo','Halo',250,'face','shades',.35,.55]];
+const stock=ITEMS.map(([id,name,cost,slot,need,x,y])=>({id,name,cost,slot,need,k:button(x,y,-7,.62,()=>{
+  if(!S.own.includes(id)){if((need&&!S.own.includes(need))||S.r<cost)return beep(120,0,.2);S.r-=cost;S.own.push(id);beep(880,0,.15);}
+  S[slot]=S[slot]===id?'':id;keep();
+})}));
+box(2.5,.15,-7,.8,.3,.8,0x77777f);
+sign(2.5,1.75,-7,.9,.2,'#1d2420','#ffffff').set('YOUR LOOK');
+const doll=avatar();
+pose(doll,new V(2.5,1.2,-7),Math.PI,[new V(2.82,.65,-6.95),new V(2.18,.65,-6.95)]);
+let seenTag=0, seenWin=0, shopText='';
+function updateShop(){
+  const id=peer?.id, g=game;
+  if(g.tag&&g.tag.id!==seenTag){seenTag=g.tag.id;if(g.tag.by===id){if(++S.tags>=5){S.tags=0;S.r+=50;beep(988,0,.3);}keep();}}
+  if(g.win&&g.win.id!==seenWin){seenWin=g.win.id;if(g.win.by===id){if(++S.wins>=3){S.wins=0;S.r+=50;beep(988,0,.3);}keep();}}
+  const claimed=S.day===new Date().toDateString();
+  const now=JSON.stringify([S,claimed,color,myName]);
+  if(now===shopText)return; shopText=now;
+  bank.set(`ROCKS: ${S.r}`); bank2.set(`ROCKS: ${S.r}`);
+  daily.set(claimed?'COME BACK TOMORROW':'CLAIM 100 ROCKS');
+  q1.set(`Get 5 tags: ${S.tags}/5\nReward: 50 rocks`); q2.set(`Win hot potato: ${S.wins}/3\nReward: 50 rocks`);
+  for(const i of stock){
+    const owned=S.own.includes(i.id);
+    i.k.set(`${i.name}\n${S[i.slot]===i.id?'WEARING':owned?'WEAR':i.need&&!S.own.includes(i.need)?'LOCKED':i.cost+' rocks'}`);
+  }
+  dress(me,[S.hat,S.face]); dress(doll,[S.hat,S.face]);
+  doll.m.color.set(COLORS[color]); doll.tag.set(myName);
+}
+updateShop();
 renderer.setAnimationLoop(t=>{
   const dt=Math.min((t-last)/1000,1/30)||.011; last=t;
   if(renderer.xr.isPresenting){
@@ -318,7 +372,7 @@ renderer.setAnimationLoop(t=>{
       k.down=touch;
     }
     if(t-sent>66&&peer?.id){sent=t;
-      const msg={id:peer.id,n:myName,c:color,h:headPos.toArray(),y:e.y,l:L.pos.toArray(),r:R.pos.toArray(),ve:voteE,v:play,m:pick};
+      const msg={id:peer.id,n:myName,c:color,h:headPos.toArray(),y:e.y,l:L.pos.toArray(),r:R.pos.toArray(),ve:voteE,v:play,m:pick,k:[S.hat,S.face]};
       conns.forEach(c=>c.open&&c.send(msg));
       if(isHost){host(msg);conns.forEach(c=>c.open&&c.send({g:game}));}
     }
