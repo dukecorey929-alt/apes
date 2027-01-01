@@ -31,7 +31,7 @@ box(0,-.5,0,40,1,40,0x55482f);
 for(const [x,z] of [[0,-20],[0,20]]) box(x,2,z,40,4,1,0x3a352c);
 for(const x of [-20,20]) box(x,2,0,1,4,40,0x3a352c);
 // eight dead trees, bare branches only
-[[-7,-5],[8,-7],[-11,6],[10,5],[-4,11],[5,13],[-13,-12],[14,-2]].forEach(([x,z],i)=>{
+[[-7,-5],[8,-7],[-11,6],[10,5],[-4,11],[5,13],[-13,-12],[14,-2],[-9,0],[-14,3],[-7,8],[0,10],[9,9],[13,1],[15,12],[-15,13],[-3,-11],[4,-12],[12,-14],[-8,-15],[0,-16],[16,-9],[-16,-5],[1,15]].forEach(([x,z],i)=>{
   const wood=0x4a3b2e;
   box(x,3,z,.7,6,.7,wood);
   const s=i%2?1:-1;
@@ -71,13 +71,34 @@ function avatar(){
   a.arms=[0,1].map(()=>{const o=new THREE.Mesh(new THREE.CylinderGeometry(.045,.06,1,8),a.m);a.g.add(o);return o;});
   a.tag=label('',.3,.09,'#ffffff','#111111');a.g.add(a.tag);
   a.dot=new THREE.Mesh(new THREE.SphereGeometry(.09,12,8),new THREE.MeshBasicMaterial({color:0xff1111,fog:false}));a.dot.visible=false;a.g.add(a.dot);
-  const add=(geo,c,y,z=0,rx=0)=>{const m=new THREE.Mesh(geo,mat(c));m.position.set(0,y,z);m.rotation.x=rx;m.visible=false;a.head.add(m);return m;};
-  a.items={cap:add(new THREE.CylinderGeometry(.11,.15,.09,16),0x2255cc,.17),
-    top:add(new THREE.CylinderGeometry(.1,.1,.25,16),0x111111,.26),
-    crown:add(new THREE.CylinderGeometry(.14,.11,.11,6,1,true),0xffcc22,.2),
-    shades:add(new THREE.BoxGeometry(.22,.05,.02),0x050505,.03,-.2),
-    halo:add(new THREE.TorusGeometry(.13,.018,8,24),0xfff07a,.33,0,Math.PI/2)};
-  a.items.crown.material.side=THREE.DoubleSide;
+  a.items={};
+  const C=THREE.CylinderGeometry, B=THREE.BoxGeometry, P=THREE.SphereGeometry, T=THREE.TorusGeometry;
+  const item=n=>{const g=new THREE.Group();g.visible=false;a.head.add(g);a.items[n]=g;
+    return (geo,c,x,y,z,rx=0)=>{const m=new THREE.Mesh(geo,mat(c));m.material.side=THREE.DoubleSide;m.position.set(x,y,z);m.rotation.x=rx;g.add(m);return m;};};
+  let p=item('cap');
+  p(new P(.155,20,10,0,Math.PI*2,0,Math.PI/2),0x2260dd,0,.08,0);
+  p(new C(.16,.16,.03,24),0x143d99,0,.085,0);
+  p(new B(.18,.018,.14),0x143d99,0,.08,-.19,-.12);
+  p(new P(.022,10,8),0xffffff,0,.238,0);
+  p(new B(.07,.05,.012),0xffffff,0,.14,-.14,.45);
+  p=item('top');
+  p(new C(.19,.19,.022,28),0x151515,0,.15,0);
+  p(new C(.115,.105,.24,28),0x1d1d1d,0,.28,0);
+  p(new C(.112,.11,.05,28),0xc21f2c,0,.19,0);
+  p(new B(.045,.045,.012),0xffcc22,0,.19,-.115);
+  p=item('crown');
+  p(new C(.135,.125,.065,24,1,true),0xffc814,0,.17,0);
+  p(new T(.127,.012,8,28),0xfff09a,0,.14,0,Math.PI/2);
+  for(let i=0;i<8;i++){const an=i*Math.PI/4,x=Math.sin(an)*.13,z=-Math.cos(an)*.13;
+    p(new THREE.ConeGeometry(.03,.09,8),0xffc814,x,.245,z);p(new P(.014,8,6),0xffffff,x,.295,z);
+    if(i%2===0)p(new P(.022,10,8),i%4?0x2277ff:0xe0213a,x*1.06,.17,z*1.06);}
+  p=item('shades');
+  for(const x of [-.062,.062]){p(new C(.048,.048,.012,20),0x07070a,x,.035,-.212,Math.PI/2);p(new T(.05,.007,8,24),0xffc814,x,.035,-.215);
+    p(new B(.018,.01,.005),0xffffff,x-.015,.052,-.221);p(new B(.008,.008,.17),0xffc814,x*2.2,.045,-.12);}
+  p(new B(.035,.009,.009),0xffc814,0,.05,-.215);
+  p=item('halo');
+  for(const [r,w,c] of [[.14,.02,0xffe45c],[.14,.008,0xffffff],[.18,.004,0xffe45c]])
+    p(new T(r,w,10,32),c,0,w<.01&&r<.15?.35:.33,0,Math.PI/2).material.emissive.set(0xbb9a10);
   a.g.add(a.head); scene.add(a.g); return a;
 }
 function pose(a,head,yaw,hands){
@@ -261,7 +282,7 @@ function move(dt){
   const body=headPos.clone(); body.y-=.48;
   for(const [p,r] of [[body,.2],[headPos,HEAD]]){
     const old=p.clone(), n=collide(p,r);
-    if(n){const fix=p.clone().sub(old);rig.position.add(fix);locate();const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);}
+    if(n){const fix=p.clone().sub(old);rig.position.add(fix);locate();const into=vel.dot(n);if(into<0)vel.addScaledVector(n,-into);if(n.y>.7){const f=Math.exp(-14*dt);vel.x*=f;vel.z*=f;}}
   }
   const active=hands.filter(h=>h.pad);
   for(const h of hands){
@@ -332,8 +353,8 @@ function host(mine){
   for(const id in P)names[id]=P[id].n;
   const ids=Object.keys(P), need=Math.floor(ids.length/2)+1, now=Date.now(), g=game;
   const count=f=>ids.filter(i=>P[i].ve===g.e&&f(P[i])).length;
-  const next=p=>{game={e:g.e+1,p,msg:g.msg,mid:g.mid,tag:g.tag,win:g.win};};
-  const end=(msg,w)=>{game={e:g.e+1,p:'lobby',msg,mid:now,tag:g.tag,win:w?{by:w,id:now}:g.win};};
+  const next=p=>{game={e:g.e+1,p,msg:g.msg,mid:g.mid,booms:g.booms,tag:g.tag,win:g.win};};
+  const end=(msg,w)=>{game={e:g.e+1,p:'lobby',msg,mid:now,booms:g.booms,tag:g.tag,win:w?{by:w,id:now}:g.win};};
   g.n=ids.length; g.need=need; g.v=count(p=>p.v); g.r=count(p=>p.m==='r'); g.h=count(p=>p.m==='h');
   if(g.p==='lobby'){if(ids.length>1&&g.v>=need)next('pick');return;}
   if(g.p==='pick'){
@@ -357,7 +378,7 @@ function host(mine){
     }
   }
   if(g.mode==='r'){if(g.in.every(i=>g.it.includes(i)))end((names[g.last]||'Nobody')+' was last tagged!');return;}
-  g.left=Math.ceil((g.boom-now)/1000);
+  g.ms=g.boom-now;g.left=Math.ceil(g.ms/1000);
   if(now>=g.boom){
     g.in=g.in.filter(i=>i!==g.it[0]); g.booms=(g.booms||0)+1;
     if(g.in.length<2)return end(names[g.in[0]]+' wins!',g.in[0]);
@@ -367,16 +388,17 @@ function host(mine){
 function paint(a,c,it){
   a.m.color.set(it?0xff2020:COLORS[c%8]||COLORS[0]); a.m.emissive.set(it?0xaa0000:0); a.dot.visible=it;
 }
-let booms=0;
+let booms=0, nextBeep=0;
 function updateGame(t){
   const id=peer?.id, g=game, it=g.p==='play'?g.it:[];
   paint(me,color,it.includes(id));
   others.forEach((o,i)=>{if(o.d){paint(o.a,o.d.c,it.includes(i));dress(o.a,o.d.k);}});
   updateShop();
   if((g.booms||0)>booms)beep(70,0,.7); booms=g.booms||0;
+  if(g.p==='play'&&g.mode==='h'&&g.ms<=5000&&t>nextBeep){beep(1400,0,.06);nextBeep=t+80+Math.max(0,g.ms)/5000*620;}
   if(g.mid&&g.mid!==seenMsg){seenMsg=g.mid;msgUntil=t+7000;[523,659,784].forEach((f,i)=>beep(f,i*.2,.25));}
   const text=t<msgUntil?g.msg:g.p==='play'&&g.mode==='h'?`BOMB: ${g.left}s`:'';
-  if(text!==shown){shown=text;hud.visible=!!text;if(text)hud.set(text);}
+  if(text!==shown){shown=text;hud.visible=!!text;if(text){hud.set(text);const small=text.startsWith('BOMB');hud.position.y=small?-.4:.32;hud.scale.setScalar(small?.32:.7);}}
   const b=!peer?'TAG\nJoin a server':g.n<2?'TAG\nNeed 2 players':g.p==='lobby'?`PLAY TAG\nVotes ${g.v} / ${g.need}`:
     g.p==='pick'?`Regular ${g.r} / ${g.need}\nHot potato ${g.h} / ${g.need}`:'Round in progress';
   if(b!==boardText){boardText=b;board.set(b);}
@@ -413,7 +435,7 @@ box(2.5,.15,-7,.8,.3,.8,0x77777f);
 sign(2.5,1.75,-7,.9,.2,'#1d2420','#ffffff').set('YOUR LOOK');
 const doll=avatar();
 // floating preview of each cosmetic above its button
-ITEMS.forEach(([id,,,,,x,y])=>{const m=doll.items[id].clone();m.visible=true;m.scale.setScalar(.65);m.position.set(x,y+.15,-7);scene.add(m);});
+ITEMS.forEach(([id,,,,,x,y])=>{const m=doll.items[id].clone();m.visible=true;m.scale.setScalar(.65);m.position.set(x,y+{cap:.04,top:0,crown:-.01,shades:.11,halo:-.08}[id],-7);scene.add(m);});
 pose(doll,new V(2.5,1.2,-7),Math.PI,[new V(2.82,.65,-6.95),new V(2.18,.65,-6.95)]);
 let seenTag=0, seenWin=0, shopText='';
 function updateShop(){
